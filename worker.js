@@ -128,7 +128,7 @@ async function webhook(request, env, ctx) {
   if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
   const verified = await env.PMBOT.get(`verified:${uid}`);
   if (!verified) {
-    await send(env, uid, `👋 你好！私聊前请先完成人机验证：\n${origin}/verify?uid=${uid}\n\n验证通过后直接发消息即可。`);
+    await send(env, uid, '👋 你好！私聊前请先完成人机验证，验证通过后直接发消息即可。', { reply_markup: { inline_keyboard: [[{ text: '✅ 点击人机验证', url: origin + '/verify?uid=' + uid }]] } });
     return json({ ok: true });
   }
   if (msg.text === '/start') { await send(env, uid, '✅ 已验证，直接发消息吧。'); return json({ ok: true }); }
