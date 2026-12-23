@@ -63,17 +63,17 @@ async function registerWebhook(request, url, env) {
 }
 
 async function verifyPage(url, env) {
-  const uid = url.searchParams.get('uid') || '';
+  const uid = url.searchParams.get('uid') || ''; const name = url.searchParams.get('name') || '';
   if (!/^\d+$/.test(uid)) return html('<h1>链接无效</h1>', 400);
   const nonce = crypto.randomUUID();
   await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 300 });
   return html(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>验证</title>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script><script>Telegram.WebApp.ready();Telegram.WebApp.expand();</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <style>body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}</style></head>
-<body><div class="card"><h2>人机验证</h2><p>验证通过后即可私聊</p>
+<body><div class="card"><div style="font-size:56px">🛡️</div><h2>人机验证</h2><p>Security Check</p><p>${esc(name)}</p>
 <form method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
 <div class="cf-turnstile" data-sitekey="${esc(cfg(env).TURNSTILE_SITE_KEY)}"></div>
-<button type="submit">完成验证</button></form></div></body></html>`);
+<p>请点击上方框体验证</p><button type="submit">完成验证</button></form><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body></html>`);
 }
 
 async function verifySubmit(request, env) {
@@ -88,7 +88,7 @@ async function verifySubmit(request, env) {
   await env.PMBOT.delete(`nonce:${nonce}`);
   await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
   await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
-  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p></body>');
+  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>Telegram.WebApp.ready();setTimeout(()=>Telegram.WebApp.close(),800);</script></body>');
 }
 
 async function webhook(request, env, ctx) {
@@ -128,10 +128,16 @@ async function webhook(request, env, ctx) {
   if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
   const verified = await env.PMBOT.get(`verified:${uid}`);
   if (!verified) {
-    await send(env, uid, '👋 你好！私聊前请先完成人机验证，验证通过后直接发消息即可。', { reply_markup: { inline_keyboard: [[{ text: '✅ 点击人机验证', url: origin + '/verify?uid=' + uid }]] } });
+    await send(env, uid, '🔐 Security Check / 安全验证
+
+Please complete the human verification to continue.
+请完成人机验证后继续私聊。', { reply_markup: { inline_keyboard: [[{ text: '🤖点击验证(Verify)', web_app: { url: origin + '/verify?uid=' + uid + '&name=' + encodeURIComponent([msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || '') } }]] } });
     return json({ ok: true });
   }
-  if (msg.text === '/start') { await send(env, uid, '✅ 已验证，直接发消息吧。'); return json({ ok: true }); }
+  if (msg.text === '/start') { await send(env, uid, '👋 Welcome / 欢迎
+
+✅ Verified. Send your message here.
+已验证，直接发送消息即可。'); return json({ ok: true }); }
 
   const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
   const card = await send(env, admin, `📩 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})`);
