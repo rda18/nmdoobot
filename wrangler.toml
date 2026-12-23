@@ -4,7 +4,7 @@ compatibility_date = "2025-05-19"
 keep_vars = true
 
 [[kv_namespaces]]
-binding = "PMBOT"
+binding = "NMDOOBOT"
 id = "36106534f04a404f809a59d189665ef6"
 
 
