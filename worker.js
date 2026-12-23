@@ -58,7 +58,7 @@ async function registerWebhook(request, url, env) {
   const key = url.searchParams.get('key') || url.searchParams.get('secret') || request.headers.get('X-Admin-Key');
   if (!timingSafeEqual(key, cfg(env).BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403);
   const hook = `${url.origin}/endpoint`;
-  const r = await tg(env, 'setWebhook', { url: hook, secret_token: cfg(env).BOT_SECRET, allowed_updates: ['message'] });
+  const r = await tg(env, 'setWebhook', { url: hook, secret_token: cfg(env).BOT_SECRET, allowed_updates: ['message', 'callback_query'] });
   return json(r, r.ok ? 200 : 502);
 }
 
@@ -94,7 +94,8 @@ async function verifySubmit(request, env) {
 async function webhook(request, env, ctx) {
   if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), cfg(env).BOT_SECRET)) return json({ ok: false }, 403);
   const update = await request.json().catch(() => null); if (update?.update_id) { const seen = await env.PMBOT.get(`upd:${update.update_id}`); if (seen) return json({ ok: true }); await env.PMBOT.put(`upd:${update.update_id}`, '1', { expirationTtl: 86400 }); }
-  if (!update?.message) return json({ ok: true });
+  if (update?.callback_query) { const cq = update.callback_query; if (String(cq.from.id) !== String(cfg(env).ADMIN_UID)) return json({ ok: true }); const [act, target] = (cq.data || '').split(':'); if ((act === 'block' || act === 'unblock') && target) { if (act === 'block') await env.PMBOT.put(`blocked:${target}`, '1'); else await env.PMBOT.delete(`blocked:${target}`); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: act === 'block' ? '已屏蔽' : '已解除' }); await tg(env, 'editMessageText', { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: (cq.message.text || '') + '
+' + (act === 'block' ? '🚫 已屏蔽' : '✅ 已解除') }); } return json({ ok: true }); } if (!update?.message) return json({ ok: true });
   const msg = update.message;
   if (msg.chat?.type !== 'private') return json({ ok: true });
   const uid = String(msg.from.id);
@@ -126,9 +127,7 @@ async function webhook(request, env, ctx) {
 
   // Visitor side
   if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
-  let verified = verifiedCache.get(uid) > Date.now() ? '1' : null; if (!verified) { verified = await env.PMBOT.get(`verified:${uid}`, { cacheTtl: 30 }); if (verified) verifiedCache.set(uid, Date.now() + 30 * 24 * 3600 * 1000); }
-  if (!verified) {
-    const nonce = url.searchParams.get('nonce') || ''; if (!nonce || await env.PMBOT.get(`nonce:${nonce}`) !== uid) return errPage('链接无效或已过期',400); await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 }); await send(env, uid, `Security Check / 安全验证
+  let verified = verifiedCache.get(uid) > Date.now() ? '1' : null; if (!verified) { const nonce = crypto.randomUUID(); await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 }); await send(env, uid, `Security Check / 安全验证
 
 Please complete the human verification to continue.
 请完成人机验证后继续私聊。`, { reply_markup: { inline_keyboard: [[{ text: '🤖点击验证(Verify)', web_app: { url: origin + '/verify?uid=' + uid + '&nonce=' + nonce + '&name=' + encodeURIComponent([msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || '') } }]] } });
@@ -147,7 +146,11 @@ ${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'cop
 ' + msg.caption : ''}` }); }
   
   if (copied.ok) {
-    await env.PMBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
+    await env.PMBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 }); const now = Date.now(); let prof = { count: 0, first: now, last: now }; try { prof = JSON.parse(await env.PMBOT.get(`profile:${uid}`)) || prof; } catch (e) {} prof.count++; prof.last = now; if (!prof.first) prof.first = now; await env.PMBOT.put(`profile:${uid}`, JSON.stringify(prof)); const card = await send(env, admin, `<b>👤 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
+🆔 <code>${uid}</code>
+💬 消息数：${prof.count}
+🕐 首次：${new Date(prof.first).toISOString()}
+🕐 最近：${new Date(prof.last).toISOString()}`, { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '查看用户', url: msg.from.username ? 'https://t.me/' + msg.from.username : 'tg://user?id=' + uid }, { text: '复制 UID', copy_text: { text: uid } }], [{ text: '🚫 屏蔽', callback_data: 'block:' + uid }, { text: '✅ 解除', callback_data: 'unblock:' + uid }]] } }); if (card.ok) await env.PMBOT.put(`map:${card.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
     
   } else {
     await send(env, uid, '发送失败，请稍后再试。');
