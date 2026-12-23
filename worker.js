@@ -144,3 +144,4 @@ async function webhook(request, env, ctx) {
   }
   return json({ ok: true });
 }
+// Deployed via Cloudflare Workers Builds to cmbot-optimized.
