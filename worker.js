@@ -88,12 +88,12 @@ async function verifySubmit(request, env) {
   await env.PMBOT.delete(`nonce:${nonce}`);
   await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
   await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
-  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
+  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><div style="font-size:65px">🛡️</div><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
 }
 
 async function webhook(request, env, ctx) {
   if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), cfg(env).BOT_SECRET)) return json({ ok: false }, 403);
-  const update = await request.json().catch(() => null);
+  const update = await request.json().catch(() => null); if (update?.update_id) { const seen = await env.PMBOT.get(`upd:${update.update_id}`); if (seen) return json({ ok: true }); await env.PMBOT.put(`upd:${update.update_id}`, '1', { expirationTtl: 86400 }); }
   if (!update?.message) return json({ ok: true });
   const msg = update.message;
   if (msg.chat?.type !== 'private') return json({ ok: true });
@@ -140,11 +140,15 @@ Please complete the human verification to continue.
 已验证，直接发送消息即可。`); return json({ ok: true }); }
 
   const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
-  const card = await send(env, admin, `📩 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})`);
-  const copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id });
+  let copied; if (msg.text) { copied = await send(env, admin, `<b>📩 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
+🆔 <code>${uid}</code>
+
+${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id, caption: `📩 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})${msg.caption ? '
+' + msg.caption : ''}` }); }
+  
   if (copied.ok) {
     await env.PMBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
-    if (card.ok) await env.PMBOT.put(`map:${card.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
+    
   } else {
     await send(env, uid, '发送失败，请稍后再试。');
   }
