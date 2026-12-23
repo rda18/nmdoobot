@@ -20,3 +20,4 @@
 - 代码部署到现有 Worker `cmbot-optimized`，复用 ENV_* 密钥/变量与 KV `PMBOT`。
 - 本仓库已连接 Cloudflare Workers Builds，推送 main 自动部署。
 - Webhook: `/registerWebhook?key=<ENV_BOT_SECRET>`。
+- 构建分支：main。
