@@ -1,5 +1,7 @@
 // nmdoobot - Telegram two-way private chat bot with Cloudflare Turnstile gate
-// Env: BOT_TOKEN, ADMIN_UID, BOT_SECRET, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY
+// Env (primary, reuses cmbot-optimized secrets): ENV_BOT_TOKEN, ENV_ADMIN_UID, ENV_BOT_SECRET,
+//   ENV_TURNSTILE_SITE_KEY, ENV_TURNSTILE_SECRET_KEY
+// Fallback (legacy nmdoobot names): BOT_TOKEN, ADMIN_UID, BOT_SECRET, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY
 // KV binding: PMBOT
 
 export default {
@@ -23,8 +25,19 @@ function timingSafeEqual(a, b) {
   return r === 0;
 }
 
+// Resolve config: prefer ENV_* (existing cmbot-optimized secrets), fall back to plain names.
+function cfg(env) {
+  return {
+    BOT_TOKEN: env.ENV_BOT_TOKEN || env.BOT_TOKEN,
+    ADMIN_UID: env.ENV_ADMIN_UID || env.ADMIN_UID,
+    BOT_SECRET: env.ENV_BOT_SECRET || env.BOT_SECRET,
+    TURNSTILE_SITE_KEY: env.ENV_TURNSTILE_SITE_KEY || env.TURNSTILE_SITE_KEY,
+    TURNSTILE_SECRET_KEY: env.ENV_TURNSTILE_SECRET_KEY || env.TURNSTILE_SECRET_KEY,
+  };
+}
+
 async function tg(env, method, payload) {
-  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+  const res = await fetch(`https://api.telegram.org/bot${cfg(env).BOT_TOKEN}/${method}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
   });
   return res.json().catch(() => ({ ok: false }));
@@ -43,9 +56,9 @@ async function route(request, env, ctx) {
 
 async function registerWebhook(request, url, env) {
   const key = url.searchParams.get('key') || url.searchParams.get('secret') || request.headers.get('X-Admin-Key');
-  if (!timingSafeEqual(key, env.BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403);
+  if (!timingSafeEqual(key, cfg(env).BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403);
   const hook = `${url.origin}/endpoint`;
-  const r = await tg(env, 'setWebhook', { url: hook, secret_token: env.BOT_SECRET, allowed_updates: ['message'] });
+  const r = await tg(env, 'setWebhook', { url: hook, secret_token: cfg(env).BOT_SECRET, allowed_updates: ['message'] });
   return json(r, r.ok ? 200 : 502);
 }
 
@@ -59,7 +72,7 @@ async function verifyPage(url, env) {
 <style>body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}</style></head>
 <body><div class="card"><h2>人机验证</h2><p>验证通过后即可私聊</p>
 <form method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
-<div class="cf-turnstile" data-sitekey="${esc(env.TURNSTILE_SITE_KEY)}"></div>
+<div class="cf-turnstile" data-sitekey="${esc(cfg(env).TURNSTILE_SITE_KEY)}"></div>
 <button type="submit">完成验证</button></form></div></body></html>`);
 }
 
@@ -69,7 +82,7 @@ async function verifySubmit(request, env) {
   const token = form.get('cf-turnstile-response') || '';
   const uid = await env.PMBOT.get(`nonce:${nonce}`);
   if (!uid) return html('<h1>链接已过期，请重新发送 /start</h1>', 400);
-  const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY, response: token, remoteip: request.headers.get('CF-Connecting-IP') || '' });
+  const body = new URLSearchParams({ secret: cfg(env).TURNSTILE_SECRET_KEY, response: token, remoteip: request.headers.get('CF-Connecting-IP') || '' });
   const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body }).then(x => x.json()).catch(() => ({ success: false }));
   if (!r.success) return html('<h1>验证失败，请重试</h1>', 403);
   await env.PMBOT.delete(`nonce:${nonce}`);
@@ -79,13 +92,13 @@ async function verifySubmit(request, env) {
 }
 
 async function webhook(request, env, ctx) {
-  if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.BOT_SECRET)) return json({ ok: false }, 403);
+  if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), cfg(env).BOT_SECRET)) return json({ ok: false }, 403);
   const update = await request.json().catch(() => null);
   if (!update?.message) return json({ ok: true });
   const msg = update.message;
   if (msg.chat?.type !== 'private') return json({ ok: true });
   const uid = String(msg.from.id);
-  const admin = String(env.ADMIN_UID);
+  const admin = String(cfg(env).ADMIN_UID);
   const origin = new URL(request.url).origin;
 
   // Admin side
