@@ -21,3 +21,4 @@
 - 本仓库已连接 Cloudflare Workers Builds，推送 main 自动部署。
 - Webhook: `/registerWebhook?key=<ENV_BOT_SECRET>`。
 - 构建分支：main。
+- 构建令牌已更新。
