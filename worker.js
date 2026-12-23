@@ -17,9 +17,9 @@ function json(obj, status = 200) {
 function html(body, status = 200) {
   return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
 }
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function timingSafeEqual(a, b) {
-  a = String(a || ''); b = String(b || '');
+function errPage(m,s=400){return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7"><div style="background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001"><div style="font-size:65px">🛡️</div><h2>'+esc(m)+'</h2><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body>',s);} function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));} function timingSafeEqual(a, b) {
+  function timingSafeEqual(a, b) { a = String(a || ''); b = String(b || '');
   if (a.length !== b.length) return false;
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
@@ -63,17 +63,17 @@ async function registerWebhook(request, url, env) {
 }
 
 async function verifyPage(url, env) {
-  const uid = url.searchParams.get('uid') || ''; const name = url.searchParams.get('name') || '';
-  if (!/^\d+$/.test(uid)) return html('<h1>链接无效</h1>', 400);
+  const uid = url.searchParams.get('uid') || ''; const name = (url.searchParams.get('name') || '').slice(0, 64);
+  if (!/^\d+$/.test(uid)) return errPage('链接无效',400);
   const nonce = crypto.randomUUID();
-  await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 300 });
+  await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 });
   return html(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>验证</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script><script>Telegram.WebApp.ready();Telegram.WebApp.expand();</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-<style>body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}</style></head>
-<body><div class="card"><div style="font-size:56px">🛡️</div><h2>人机验证</h2><p>Security Check</p><p>${esc(name)}</p>
-<form method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
-<div class="cf-turnstile" data-sitekey="${esc(cfg(env).TURNSTILE_SITE_KEY)}"></div>
-<p>请点击上方框体验证</p><button type="submit">完成验证</button></form><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body></html>`);
+<script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();Telegram.WebApp.expand();}catch(e){}</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<style>:root{color-scheme:light dark}body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}@media(prefers-color-scheme:dark){body{background:#111}.card{background:#1c1c1e;color:#fff}}</style></head>
+<body><div class="card"><div style="font-size:65px">🛡️</div><h2>人机验证</h2><p>Security Check</p><p>${esc(name)}</p>
+<form id="verifyForm" method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
+<div class="cf-turnstile" data-size="flexible" data-callback="onVerify" data-sitekey="${esc(cfg(env).TURNSTILE_SITE_KEY)}"></div>
+<p>请点击上方框体验证</p></form><script>function onVerify(){document.getElementById('verifyForm').submit();}</script><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body></html>`);
 }
 
 async function verifySubmit(request, env) {
@@ -81,14 +81,14 @@ async function verifySubmit(request, env) {
   const nonce = form.get('nonce') || '';
   const token = form.get('cf-turnstile-response') || '';
   const uid = await env.PMBOT.get(`nonce:${nonce}`);
-  if (!uid) return html('<h1>链接已过期，请重新发送 /start</h1>', 400);
+  if (!uid) return errPage('链接已过期，请重新发送 /start',400);
   const body = new URLSearchParams({ secret: cfg(env).TURNSTILE_SECRET_KEY, response: token, remoteip: request.headers.get('CF-Connecting-IP') || '' });
   const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body }).then(x => x.json()).catch(() => ({ success: false }));
-  if (!r.success) return html('<h1>验证失败，请重试</h1>', 403);
+  if (!r.success) return errPage('验证失败，请重试',403);
   await env.PMBOT.delete(`nonce:${nonce}`);
   await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
   await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
-  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>Telegram.WebApp.ready();setTimeout(()=>Telegram.WebApp.close(),800);</script></body>');
+  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
 }
 
 async function webhook(request, env, ctx) {
@@ -104,12 +104,12 @@ async function webhook(request, env, ctx) {
   // Admin side
   if (uid === admin) {
     const text = msg.text || '';
-    if (text.startsWith('/block') || text.startsWith('/unblock')) {
+    if (text === '/block' || text.startsWith('/block ') || text === '/unblock' || text.startsWith('/unblock ')) {
       const target = (text.split(/\s+/)[1] || (msg.reply_to_message ? await env.PMBOT.get(`map:${msg.reply_to_message.message_id}`) : ''));
       if (!target) { await send(env, admin, '用法：回复访客消息发 /block，或 /block 用户ID'); return json({ ok: true }); }
-      if (text.startsWith('/block')) await env.PMBOT.put(`blocked:${target}`, '1');
+      if (text === '/block' || text.startsWith('/block ')) await env.PMBOT.put(`blocked:${target}`, '1');
       else await env.PMBOT.delete(`blocked:${target}`);
-      await send(env, admin, `${text.startsWith('/block') ? '🚫 已屏蔽' : '✅ 已解除'} ${target}`);
+      await send(env, admin, `${(text === '/block' || text.startsWith('/block ')) ? '🚫 已屏蔽' : '✅ 已解除'} ${target}`);
       return json({ ok: true });
     }
     if (msg.reply_to_message) {
