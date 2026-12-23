@@ -17,7 +17,7 @@ function json(obj, status = 200) {
 function html(body, status = 200) {
   return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
 }
-function errPage(m,s=400){return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7"><div style="background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001"><div style="font-size:65px">🛡️</div><h2>'+esc(m)+'</h2><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body>',s);} function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function errPage(m,s=400){return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7"><div style="background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001"><div class="shield" style="width:84px;height:84px;margin:0 auto;filter:drop-shadow(0 8px 16px rgba(36,86,230,.35))"><svg viewBox="0 0 100 100" width="84" height="84"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4da3ff"/><stop offset="1" stop-color="#2456e6"/></linearGradient></defs><path d="M50 5 L85 18 V45 C85 70 68 88 50 95 C32 88 15 70 15 45 V18 Z" fill="url(#g)"/><path d="M35 50 L46 61 L66 38" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h2>'+esc(m)+'</h2><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body>',s);} function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));} function timingSafeEqual(a, b) {
   function timingSafeEqual(a, b) { a = String(a || ''); b = String(b || '');
   if (a.length !== b.length) return false;
@@ -69,8 +69,8 @@ async function verifyPage(url, env) {
   await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 });
   return html(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>验证</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();Telegram.WebApp.expand();}catch(e){}</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-<style>:root{color-scheme:light dark}body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}@media(prefers-color-scheme:dark){body{background:#111}.card{background:#1c1c1e;color:#fff}}</style></head>
-<body><div class="card"><div style="font-size:65px">🛡️</div><h2>人机验证</h2><p>Security Check</p><p>${esc(name)}</p>
+<style>:root{color-scheme:light dark}body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;padding-top:15vh;box-sizing:border-box;background:#f5f5f7}.shield{width:84px;height:84px;margin:0 auto;filter:drop-shadow(0 8px 16px rgba(36,86,230,.35))}5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}@media(prefers-color-scheme:dark){body{background:#111}.card{background:#1c1c1e;color:#fff}}</style></head>
+<body><div class="card"><div class="shield" style="width:84px;height:84px;margin:0 auto;filter:drop-shadow(0 8px 16px rgba(36,86,230,.35))"><svg viewBox="0 0 100 100" width="84" height="84"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4da3ff"/><stop offset="1" stop-color="#2456e6"/></linearGradient></defs><path d="M50 5 L85 18 V45 C85 70 68 88 50 95 C32 88 15 70 15 45 V18 Z" fill="url(#g)"/><path d="M35 50 L46 61 L66 38" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h2>人机验证</h2><p>Security Check</p><p>${esc(name)}</p>
 <form id="verifyForm" method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
 <div class="cf-turnstile" data-size="flexible" data-callback="onVerify" data-sitekey="${esc(cfg(env).TURNSTILE_SITE_KEY)}"></div>
 <p>请点击上方框体验证</p></form><script>function onVerify(){document.getElementById('verifyForm').submit();}</script><p style="color:#888;font-size:13px">Secured by Cloudflare</p></div></body></html>`);
@@ -88,7 +88,7 @@ async function verifySubmit(request, env) {
   await env.PMBOT.delete(`nonce:${nonce}`);
   await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
   await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
-  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><div style="font-size:65px">🛡️</div><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
+  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><div class="shield" style="width:84px;height:84px;margin:0 auto;filter:drop-shadow(0 8px 16px rgba(36,86,230,.35))"><svg viewBox="0 0 100 100" width="84" height="84"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4da3ff"/><stop offset="1" stop-color="#2456e6"/></linearGradient></defs><path d="M50 5 L85 18 V45 C85 70 68 88 50 95 C32 88 15 70 15 45 V18 Z" fill="url(#g)"/><path d="M35 50 L46 61 L66 38" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
 }
 
 async function webhook(request, env, ctx) {
@@ -140,10 +140,10 @@ Please complete the human verification to continue.
 已验证，直接发送消息即可。`); return json({ ok: true }); }
 
   const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
-  let copied; if (msg.text) { copied = await send(env, admin, `<b>📩 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
+  let copied; if (msg.text) { copied = await send(env, admin, `<b>🔐 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
 🆔 <code>${uid}</code>
 
-${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id, caption: `📩 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})${msg.caption ? '
+${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id, caption: `🔐 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})${msg.caption ? '
 ' + msg.caption : ''}` }); }
   
   if (copied.ok) {
