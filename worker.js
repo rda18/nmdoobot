@@ -127,7 +127,7 @@ async function webhook(request, env, ctx) {
 
   // Visitor side
   if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
-  let verified = verifiedCache.get(uid) > Date.now() ? '1' : null; if (!verified) { const nonce = crypto.randomUUID(); await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 }); await send(env, uid, `Security Check / 安全验证
+  let verified = verifiedCache.get(uid) > Date.now() ? '1' : null; if (!verified) { verified = await env.PMBOT.get(`verified:${uid}`, { cacheTtl: 30 }); if (verified) verifiedCache.set(uid, Date.now() + 30 * 24 * 3600 * 1000); } if (!verified) { const nonce = crypto.randomUUID(); await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 }); await send(env, uid, `Security Check / 安全验证
 
 Please complete the human verification to continue.
 请完成人机验证后继续私聊。`, { reply_markup: { inline_keyboard: [[{ text: '🤖点击验证(Verify)', web_app: { url: origin + '/verify?uid=' + uid + '&nonce=' + nonce + '&name=' + encodeURIComponent([msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || '') } }]] } });
