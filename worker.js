@@ -36,7 +36,7 @@ function cfg(env) {
   };
 }
 
-async function tg(env, method, payload) {
+const verifiedCache = new Map(); async function tg(env, method, payload) {
   const res = await fetch(`https://api.telegram.org/bot${cfg(env).BOT_TOKEN}/${method}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
   });
@@ -65,7 +65,7 @@ async function registerWebhook(request, url, env) {
 async function verifyPage(url, env) {
   const uid = url.searchParams.get('uid') || ''; const name = (url.searchParams.get('name') || '').slice(0, 64);
   if (!/^\d+$/.test(uid)) return errPage('链接无效',400);
-  const nonce = crypto.randomUUID();
+  const nonce = url.searchParams.get('nonce') || ''; if (!nonce || await env.PMBOT.get(`nonce:${nonce}`) !== uid) return errPage('链接无效或已过期',400);
   await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 });
   return html(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>验证</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();Telegram.WebApp.expand();}catch(e){}</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
@@ -86,7 +86,7 @@ async function verifySubmit(request, env) {
   const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body }).then(x => x.json()).catch(() => ({ success: false }));
   if (!r.success) return errPage('验证失败，请重试',403);
   await env.PMBOT.delete(`nonce:${nonce}`);
-  await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
+  await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 }); verifiedCache.set(uid, Date.now() + 30 * 24 * 3600 * 1000);
   await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
   return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><div class="shield" style="width:84px;height:84px;margin:0 auto;filter:drop-shadow(0 8px 16px rgba(36,86,230,.35))"><svg viewBox="0 0 100 100" width="84" height="84"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4da3ff"/><stop offset="1" stop-color="#2456e6"/></linearGradient></defs><path d="M50 5 L85 18 V45 C85 70 68 88 50 95 C32 88 15 70 15 45 V18 Z" fill="url(#g)"/><path d="M35 50 L46 61 L66 38" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p><script src="https://telegram.org/js/telegram-web-app.js"></script><script>try{Telegram.WebApp.ready();setTimeout(()=>{try{Telegram.WebApp.close();}catch(e){}},800);}catch(e){}</script></body>');
 }
@@ -126,12 +126,12 @@ async function webhook(request, env, ctx) {
 
   // Visitor side
   if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
-  const verified = await env.PMBOT.get(`verified:${uid}`);
+  let verified = verifiedCache.get(uid) > Date.now() ? '1' : null; if (!verified) { verified = await env.PMBOT.get(`verified:${uid}`, { cacheTtl: 30 }); if (verified) verifiedCache.set(uid, Date.now() + 30 * 24 * 3600 * 1000); }
   if (!verified) {
-    await send(env, uid, `🔐 Security Check / 安全验证
+    const nonce = url.searchParams.get('nonce') || ''; if (!nonce || await env.PMBOT.get(`nonce:${nonce}`) !== uid) return errPage('链接无效或已过期',400); await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 600 }); await send(env, uid, `Security Check / 安全验证
 
 Please complete the human verification to continue.
-请完成人机验证后继续私聊。`, { reply_markup: { inline_keyboard: [[{ text: '🤖点击验证(Verify)', web_app: { url: origin + '/verify?uid=' + uid + '&name=' + encodeURIComponent([msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || '') } }]] } });
+请完成人机验证后继续私聊。`, { reply_markup: { inline_keyboard: [[{ text: '🤖点击验证(Verify)', web_app: { url: origin + '/verify?uid=' + uid + '&nonce=' + nonce + '&name=' + encodeURIComponent([msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || msg.from.username || '') } }]] } });
     return json({ ok: true });
   }
   if (msg.text === '/start') { await send(env, uid, `👋 Welcome / 欢迎
@@ -140,10 +140,10 @@ Please complete the human verification to continue.
 已验证，直接发送消息即可。`); return json({ ok: true }); }
 
   const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
-  let copied; if (msg.text) { copied = await send(env, admin, `<b>🔐 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
+  let copied; if (msg.text) { copied = await send(env, admin, `<b>${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
 🆔 <code>${uid}</code>
 
-${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id, caption: `🔐 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})${msg.caption ? '
+${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id, caption: `${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})${msg.caption ? '
 ' + msg.caption : ''}` }); }
   
   if (copied.ok) {
