@@ -35,7 +35,7 @@ function cfg(env) {
   };
 }
 
-const verifiedCache = new Map(); async function tg(env, method, payload) {
+const verifiedCache = new Map(); const seenUpdates = new Set(); async function tg(env, method, payload) {
   const res = await fetch(`https://api.telegram.org/bot${cfg(env).BOT_TOKEN}/${method}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
   });
@@ -53,7 +53,7 @@ async function route(request, env, ctx) {
   return new Response('Not Found', { status: 404 });
 }
 
-async function debugInfo(request, url, env, ctx) { const key = url.searchParams.get('key') || ''; if (!timingSafeEqual(key, cfg(env).BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403); const info = await tg(env, 'getWebhookInfo', {}); const me = await tg(env, 'getMe', {}); let sim = null; if (url.pathname === '/selfTest') { const admin = String(cfg(env).ADMIN_UID); const mk = (uid) => new Request(url.origin + '/endpoint', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': cfg(env).BOT_SECRET }, body: JSON.stringify({ update_id: (Date.now() % 100000000) * 10 + (Number(uid) % 10), message: { message_id: 1, date: Math.floor(Date.now() / 1000), chat: { id: Number(uid), type: 'private' }, from: { id: Number(uid), first_name: 'SelfTest' }, text: '/start' } }) }); const r1 = await webhook(mk(admin), env, ctx); const r2 = await webhook(mk('999000111'), env, ctx); sim = { adminStatus: r1.status, adminBody: await r1.text(), visitorStatus: r2.status, visitorBody: await r2.text() }; } return json({ ok: true, webhookInfo: info, me: me, sim: sim }); } async function registerWebhook(request, url, env) {
+async function debugInfo(request, url, env, ctx) { const key = url.searchParams.get('key') || ''; if (!timingSafeEqual(key, cfg(env).BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403); const t0 = Date.now(); const [info, me] = await Promise.all([tg(env, 'getWebhookInfo', {}), tg(env, 'getMe', {})]); const tgMs = Date.now() - t0; let sim = null; if (url.pathname === '/selfTest') { const admin = String(cfg(env).ADMIN_UID); const mk = (uid) => new Request(url.origin + '/endpoint', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': cfg(env).BOT_SECRET }, body: JSON.stringify({ update_id: (Date.now() % 100000000) * 10 + (Number(uid) % 10), message: { message_id: 1, date: Math.floor(Date.now() / 1000), chat: { id: Number(uid), type: 'private' }, from: { id: Number(uid), first_name: 'SelfTest' }, text: '/start' } }) }); const ta = Date.now(); const r1 = await webhook(mk(admin), env, ctx); const adminMs = Date.now() - ta; const tv = Date.now(); const r2 = await webhook(mk('999000111'), env, ctx); const visitorMs = Date.now() - tv; sim = { adminMs: adminMs, visitorMs: visitorMs, adminStatus: r1.status, adminBody: await r1.text(), visitorStatus: r2.status, visitorBody: await r2.text() }; } return json({ ok: true, timing: { tgParallelMs: tgMs, totalMs: Date.now() - t0 }, webhookInfo: info, me: me, sim: sim }); } async function registerWebhook(request, url, env) {
   const key = url.searchParams.get('key') || url.searchParams.get('secret') || request.headers.get('X-Admin-Key');
   if (!timingSafeEqual(key, cfg(env).BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403);
   const hook = `${url.origin}/endpoint`;
@@ -92,7 +92,7 @@ async function verifySubmit(request, env) {
 
 async function webhook(request, env, ctx) {
   if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), cfg(env).BOT_SECRET)) return json({ ok: false }, 403);
-  const update = await request.json().catch(() => null); if (update?.update_id) { const seen = await env.NMDOOBOT.get(`upd:${update.update_id}`); if (seen) return json({ ok: true }); await env.NMDOOBOT.put(`upd:${update.update_id}`, '1', { expirationTtl: 86400 }); }
+  const update = await request.json().catch(() => null); if (update?.update_id) { if (seenUpdates.has(update.update_id)) return json({ ok: true }); seenUpdates.add(update.update_id); if (seenUpdates.size > 5000) seenUpdates.clear(); }
   if (update?.callback_query) { const cq = update.callback_query; if (String(cq.from.id) !== String(cfg(env).ADMIN_UID)) return json({ ok: true }); const [act, target] = (cq.data || '').split(':'); if ((act === 'block' || act === 'unblock') && target) { if (act === 'block') await env.NMDOOBOT.put(`blocked:${target}`, '1'); else await env.NMDOOBOT.delete(`blocked:${target}`); await tg(env, 'answerCallbackQuery', { callback_query_id: cq.id, text: act === 'block' ? '已屏蔽' : '已解除' }); await tg(env, 'editMessageText', { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text: (cq.message.text || '') + '
 ' + (act === 'block' ? '🚫 已屏蔽' : '✅ 已解除') }); } return json({ ok: true }); } if (!update?.message) return json({ ok: true });
   const msg = update.message;
@@ -145,7 +145,7 @@ ${esc(msg.text)}`, { parse_mode: 'HTML' }); } else { copied = await tg(env, 'cop
 ' + msg.caption : ''}` }); }
   
   if (copied.ok) {
-    await env.NMDOOBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 }); const now = Date.now(); if (false) { // profile card removed let prof = { count: 0, first: now, last: now }; try { prof = JSON.parse(await env.NMDOOBOT.get(`profile:${uid}`)) || prof; } catch (e) {} prof.count++; prof.last = now; if (!prof.first) prof.first = now; await env.NMDOOBOT.put(`profile:${uid}`, JSON.stringify(prof)); const card = await send(env, admin, `<b>👤 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
+    ctx.waitUntil(env.NMDOOBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 })); const now = Date.now(); if (false) { // profile card removed let prof = { count: 0, first: now, last: now }; try { prof = JSON.parse(await env.NMDOOBOT.get(`profile:${uid}`)) || prof; } catch (e) {} prof.count++; prof.last = now; if (!prof.first) prof.first = now; await env.NMDOOBOT.put(`profile:${uid}`, JSON.stringify(prof)); const card = await send(env, admin, `<b>👤 ${esc(name)}</b>${msg.from.username ? ' @' + esc(msg.from.username) : ''}
 🆔 <code>${uid}</code>
 💬 消息数：${prof.count}
 🕐 首次：${new Date(prof.first).toISOString()}
