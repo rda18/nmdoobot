@@ -1,0 +1,133 @@
+// nmdoobot - Telegram two-way private chat bot with Cloudflare Turnstile gate
+// Env: BOT_TOKEN, ADMIN_UID, BOT_SECRET, TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY
+// KV binding: PMBOT
+
+export default {
+  async fetch(request, env, ctx) {
+    try { return await route(request, env, ctx); }
+    catch (e) { console.error(e); return json({ ok: false, error: String(e?.message || e) }, 500); }
+  }
+};
+
+function json(obj, status = 200) {
+  return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+function html(body, status = 200) {
+  return new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function timingSafeEqual(a, b) {
+  a = String(a || ''); b = String(b || '');
+  if (a.length !== b.length) return false;
+  let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+async function tg(env, method, payload) {
+  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  });
+  return res.json().catch(() => ({ ok: false }));
+}
+const send = (env, chat_id, text, extra = {}) => tg(env, 'sendMessage', { chat_id, text, ...extra });
+
+async function route(request, env, ctx) {
+  const url = new URL(request.url);
+  if (url.pathname === '/') return new Response('nmdoobot running');
+  if (url.pathname === '/registerWebhook') return registerWebhook(request, url, env);
+  if (url.pathname === '/endpoint' && request.method === 'POST') return webhook(request, env, ctx);
+  if (url.pathname === '/verify') return verifyPage(url, env);
+  if (url.pathname === '/verify_submit' && request.method === 'POST') return verifySubmit(request, env);
+  return new Response('Not Found', { status: 404 });
+}
+
+async function registerWebhook(request, url, env) {
+  const key = url.searchParams.get('key') || url.searchParams.get('secret') || request.headers.get('X-Admin-Key');
+  if (!timingSafeEqual(key, env.BOT_SECRET)) return json({ ok: false, error: 'unauthorized' }, 403);
+  const hook = `${url.origin}/endpoint`;
+  const r = await tg(env, 'setWebhook', { url: hook, secret_token: env.BOT_SECRET, allowed_updates: ['message'] });
+  return json(r, r.ok ? 200 : 502);
+}
+
+async function verifyPage(url, env) {
+  const uid = url.searchParams.get('uid') || '';
+  if (!/^\d+$/.test(uid)) return html('<h1>链接无效</h1>', 400);
+  const nonce = crypto.randomUUID();
+  await env.PMBOT.put(`nonce:${nonce}`, uid, { expirationTtl: 300 });
+  return html(`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>验证</title>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<style>body{font-family:system-ui;display:grid;place-items:center;min-height:100dvh;margin:0;background:#f5f5f7}.card{background:#fff;padding:32px;border-radius:20px;text-align:center;box-shadow:0 8px 30px #0001}button{margin-top:16px;padding:12px 28px;border:0;border-radius:999px;background:#0071e3;color:#fff;font-size:16px}</style></head>
+<body><div class="card"><h2>人机验证</h2><p>验证通过后即可私聊</p>
+<form method="POST" action="/verify_submit"><input type="hidden" name="nonce" value="${esc(nonce)}">
+<div class="cf-turnstile" data-sitekey="${esc(env.TURNSTILE_SITE_KEY)}"></div>
+<button type="submit">完成验证</button></form></div></body></html>`);
+}
+
+async function verifySubmit(request, env) {
+  const form = await request.formData();
+  const nonce = form.get('nonce') || '';
+  const token = form.get('cf-turnstile-response') || '';
+  const uid = await env.PMBOT.get(`nonce:${nonce}`);
+  if (!uid) return html('<h1>链接已过期，请重新发送 /start</h1>', 400);
+  const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET_KEY, response: token, remoteip: request.headers.get('CF-Connecting-IP') || '' });
+  const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body }).then(x => x.json()).catch(() => ({ success: false }));
+  if (!r.success) return html('<h1>验证失败，请重试</h1>', 403);
+  await env.PMBOT.delete(`nonce:${nonce}`);
+  await env.PMBOT.put(`verified:${uid}`, '1', { expirationTtl: 30 * 24 * 3600 });
+  await send(env, uid, '✅ 验证通过，现在可以直接发消息了。');
+  return html('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;text-align:center;padding:48px"><h2>✅ 验证通过</h2><p>回到 Telegram 发消息吧</p></body>');
+}
+
+async function webhook(request, env, ctx) {
+  if (!timingSafeEqual(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.BOT_SECRET)) return json({ ok: false }, 403);
+  const update = await request.json().catch(() => null);
+  if (!update?.message) return json({ ok: true });
+  const msg = update.message;
+  if (msg.chat?.type !== 'private') return json({ ok: true });
+  const uid = String(msg.from.id);
+  const admin = String(env.ADMIN_UID);
+  const origin = new URL(request.url).origin;
+
+  // Admin side
+  if (uid === admin) {
+    const text = msg.text || '';
+    if (text.startsWith('/block') || text.startsWith('/unblock')) {
+      const target = (text.split(/\s+/)[1] || (msg.reply_to_message ? await env.PMBOT.get(`map:${msg.reply_to_message.message_id}`) : ''));
+      if (!target) { await send(env, admin, '用法：回复访客消息发 /block，或 /block 用户ID'); return json({ ok: true }); }
+      if (text.startsWith('/block')) await env.PMBOT.put(`blocked:${target}`, '1');
+      else await env.PMBOT.delete(`blocked:${target}`);
+      await send(env, admin, `${text.startsWith('/block') ? '🚫 已屏蔽' : '✅ 已解除'} ${target}`);
+      return json({ ok: true });
+    }
+    if (msg.reply_to_message) {
+      const target = await env.PMBOT.get(`map:${msg.reply_to_message.message_id}`);
+      if (target) {
+        const r = await tg(env, 'copyMessage', { chat_id: target, from_chat_id: admin, message_id: msg.message_id });
+        if (!r.ok) await send(env, admin, '发送失败，对方可能已屏蔽机器人。');
+      } else await send(env, admin, '找不到对应访客，请回复访客的那条消息。');
+    } else if (text === '/start') {
+      await send(env, admin, '👋 管理员模式：访客消息会转发到这里，回复任意一条即可回复访客。\n/block 屏蔽（回复访客消息时发送）');
+    }
+    return json({ ok: true });
+  }
+
+  // Visitor side
+  if (await env.PMBOT.get(`blocked:${uid}`)) return json({ ok: true });
+  const verified = await env.PMBOT.get(`verified:${uid}`);
+  if (!verified) {
+    await send(env, uid, `👋 你好！私聊前请先完成人机验证：\n${origin}/verify?uid=${uid}\n\n验证通过后直接发消息即可。`);
+    return json({ ok: true });
+  }
+  if (msg.text === '/start') { await send(env, uid, '✅ 已验证，直接发消息吧。'); return json({ ok: true }); }
+
+  const name = [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ');
+  const card = await send(env, admin, `📩 ${name}${msg.from.username ? ' @' + msg.from.username : ''} (ID: ${uid})`);
+  const copied = await tg(env, 'copyMessage', { chat_id: admin, from_chat_id: uid, message_id: msg.message_id });
+  if (copied.ok) {
+    await env.PMBOT.put(`map:${copied.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
+    if (card.ok) await env.PMBOT.put(`map:${card.result.message_id}`, uid, { expirationTtl: 30 * 24 * 3600 });
+  } else {
+    await send(env, uid, '发送失败，请稍后再试。');
+  }
+  return json({ ok: true });
+}
